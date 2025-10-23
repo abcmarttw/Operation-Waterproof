@@ -100,6 +100,10 @@
       .hud .pill .bar{width:120px}
       .can{width:78px; height:160px}
     }
+    .hud .right{display:flex; gap:10px; align-items:center}
+    .upload{position:relative}
+    .upload input{position:absolute; inset:0; opacity:0; cursor:pointer}
+    .btn.small{padding:8px 10px; font-size:14px}
   </style>
 </head>
 <body>
@@ -116,37 +120,21 @@
           <div class="bar"><span id="coverBar"></span></div>
           <span id="coverPct">0%</span>
         </div>
+        <div class="right">
+          <label class="btn small upload" title="上傳鞋子圖片 (PNG/JPG)">
+            上傳圖片
+            <input type="file" id="imgInput" accept="image/*" />
+          </label>
+        </div>
       </div>
 
       <div class="stage" id="stage">
         <div class="shoe-area" id="shoeArea" aria-label="鞋子區域">
           <div class="shoe-hit" id="shoeHit"></div>
           <div class="coverage"><canvas id="cov"></canvas></div>
-          <div class="shoe-vis" aria-hidden="true">
-            <!-- 簡化的鞋子 SVG：可換成實際商品圖 -->
-            <svg viewBox="0 0 800 360" xmlns="http://www.w3.org/2000/svg">
-              <defs>
-                <linearGradient id="shoeGrad" x1="0" y1="0" x2="1" y2="1">
-                  <stop offset="0" stop-color="#1e293b"/>
-                  <stop offset="1" stop-color="#0b1220"/>
-                </linearGradient>
-              </defs>
-              <!-- 地面影子 -->
-              <ellipse cx="400" cy="320" rx="260" ry="28" fill="#0008"/>
-              <!-- 鞋身 -->
-              <path d="M80,180 C160,110 340,110 520,150 C560,160 620,180 700,210 L720,260 C620,280 520,300 440,300 L200,300 C160,300 120,290 100,260 L80,220 Z" fill="url(#shoeGrad)" stroke="#334155" stroke-width="4"/>
-              <!-- 鞋帶 -->
-              <g stroke="#cbd5e1" stroke-width="6" stroke-linecap="round">
-                <line x1="240" y1="180" x2="280" y2="200"/>
-                <line x1="280" y1="175" x2="320" y2="195"/>
-                <line x1="320" y1="172" x2="360" y2="192"/>
-                <line x1="360" y1="170" x2="400" y2="190"/>
-              </g>
-              <!-- 邊條 -->
-              <path d="M110,230 C200,260 420,270 690,245" fill="none" stroke="#475569" stroke-width="6"/>
-              <!-- LOGO 區 -->
-              <rect x="600" y="205" width="70" height="38" rx="6" fill="#111827" stroke="#334155"/>
-            </svg>
+          <div class="shoe-vis" id="shoeVis" aria-hidden="false" style="display:grid; place-items:center;">
+            <!-- 預設先顯示示意圖；上傳後會替換為自訂圖片 -->
+            <img id="shoeImg" alt="鞋子圖片" style="max-width:90%; max-height:100%; filter: drop-shadow(0 10px 20px rgba(0,0,0,.45));" />
           </div>
         </div>
 
@@ -181,11 +169,12 @@
   </div>
 
   <script>
-    // —— 基本參數（可依需求調整） ——
-    const GAME_SECONDS = 15;           // 倒數秒數
-    const TARGET_COVERAGE = 100;       // 成功需要的覆蓋率（%）
-    const SPRAY_SPEED = 32;            // 噴灑加速度（% / 秒）
-    const DECAY_WHEN_OFF = 0;          // 不噴時是否衰減（% / 秒）
+    // —— 可調參數 ——
+    const GAME_SECONDS = 10;           // 倒數秒數（提高難度：更短）
+    const TARGET_COVERAGE = 85;        // 需要覆蓋的百分比（針對鞋子有效區域）
+    const SPRAY_MIN_R = 18;            // 噴灑半徑（更小 → 更難）
+    const SPRAY_MAX_R = 30;
+    const PIXEL_DECAY_PER_SEC = 0.08;  // 未噴時覆蓋逐漸消退（像素 alpha 下降）
 
     // 優惠券配置（可自訂文案與折扣碼）
     const COUPON_SUCCESS = {
@@ -201,10 +190,12 @@
       codePrefix: "SOCKS-",
     };
 
-    const gameEl = document.getElementById('game');
     const stageEl = document.getElementById('stage');
     const canEl = document.getElementById('can');
     const shoeHitEl = document.getElementById('shoeHit');
+    const shoeVisEl = document.getElementById('shoeVis');
+    const shoeImgEl = document.getElementById('shoeImg');
+    const imgInputEl = document.getElementById('imgInput');
     const timerEl = document.getElementById('timer');
     const coverBarEl = document.getElementById('coverBar');
     const coverPctEl = document.getElementById('coverPct');
@@ -220,12 +211,20 @@
     const sprayCanvas = document.getElementById('spray');
     const sprayCtx = sprayCanvas.getContext('2d');
 
+    // 遮罩（只計入鞋子非透明畫素；若 JPG 無 alpha，將使用整個區塊）
+    const maskCanvas = document.createElement('canvas');
+    const maskCtx = maskCanvas.getContext('2d');
+
     let dragging = false;
     let spraying = false;
-    let coverage = 0; // 0~100
     let timeLeft = GAME_SECONDS;
     let lastT = performance.now();
     let rafId = 0;
+
+    // 覆蓋率快取（降低昂貴像素統計次數）
+    let coveragePct = 0; // 0~100
+    let coverageDirty = true;
+    let coverageCheckAcc = 0; // 節流計算（每 0.2 秒）
 
     // 尺寸初始化
     function resizeCanvases(){
@@ -233,10 +232,71 @@
       covCanvas.width = hitBB.width; covCanvas.height = hitBB.height;
       covCtx.clearRect(0,0,covCanvas.width,covCanvas.height);
 
+      maskCanvas.width = hitBB.width; maskCanvas.height = hitBB.height;
+      maskCtx.clearRect(0,0,maskCanvas.width,maskCanvas.height);
+
       const canBB = canEl.getBoundingClientRect();
       sprayCanvas.width = Math.max(1, canBB.width*1.4);
       sprayCanvas.height = Math.max(1, canBB.height*1.4);
       sprayCtx.clearRect(0,0,sprayCanvas.width,sprayCanvas.height);
+
+      // 重新建立遮罩（若已載入圖）
+      if (shoeImgEl && shoeImgEl.src) buildMaskFromImage();
+      coverageDirty = true;
+    }
+
+    // 以 contain 規則把圖片畫進 maskCanvas，使用 alpha>10 作為有效區域
+    function buildMaskFromImage(){
+      if (!shoeImgEl || !shoeImgEl.complete) return;
+      maskCtx.clearRect(0,0,maskCanvas.width,maskCanvas.height);
+      const iw = shoeImgEl.naturalWidth || 0, ih = shoeImgEl.naturalHeight || 0;
+      if (!iw || !ih){
+        // 沒有尺寸：退回整塊可噴
+        maskCtx.fillStyle = '#fff';
+        maskCtx.fillRect(0,0,maskCanvas.width,maskCanvas.height);
+        return;
+      }
+      // 計算等比置中（contain）
+      const cw = maskCanvas.width, ch = maskCanvas.height;
+      const scale = Math.min(cw/iw, ch/ih) * 0.9; // 與 UI 的 max-width:90% 對齊
+      const dw = iw*scale, dh = ih*scale;
+      const dx = (cw - dw)/2, dy = (ch - dh)/2;
+      // 先把原圖畫到暫存，再取 alpha
+      const temp = document.createElement('canvas');
+      temp.width = dw; temp.height = dh;
+      const tctx = temp.getContext('2d');
+      tctx.drawImage(shoeImgEl, 0, 0, dw, dh);
+      const imgData = tctx.getImageData(0,0,dw,dh);
+      const data = imgData.data;
+      // 將非透明像素寫入遮罩
+      const mData = maskCtx.createImageData(cw, ch);
+      // 先預設為全透明
+      // 只把放置區域內 alpha>10 的像素設為白色（不透明）
+      for(let y=0; y<dh; y++){
+        for(let x=0; x<dw; x++){
+          const si = (y*dw + x)*4;
+          const a = data[si+3];
+          if(a>10){
+            const mx = (dx|0)+x, my=(dy|0)+y;
+            const di = (my*cw + mx)*4;
+            mData.data[di] = 255; mData.data[di+1] = 255; mData.data[di+2] = 255; mData.data[di+3] = 255;
+          }
+        }
+      }
+      maskCtx.putImageData(mData, 0, 0);
+      coverageDirty = true;
+    }
+
+    // 載入自訂圖片（支援 input 與拖放）
+    function loadShoeImage(file){
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        shoeImgEl.src = url; // 顯示於 <img>
+        buildMaskFromImage();
+        coverageDirty = true;
+      };
+      img.src = url;
     }
 
     // 工具：矩形是否重疊
@@ -271,7 +331,6 @@
       spraying = overShoe && dragging && (e.buttons === 1 || e.pressure > 0 || e.touches?.length);
     }
 
-    // 觸控也能觸發噴灑：長按時當作按住
     canEl.addEventListener('mousedown', onPointerDown);
     window.addEventListener('mouseup', onPointerUp);
     window.addEventListener('mousemove', onPointerMove);
@@ -283,6 +342,20 @@
     // 點擊舞台空白處可取消噴灑
     stageEl.addEventListener('pointerup', ()=>{spraying=false});
 
+    // 檔案上傳 & 拖放
+    if(imgInputEl){
+      imgInputEl.addEventListener('change', (e)=>{
+        const f = e.target.files?.[0];
+        if(f) loadShoeImage(f);
+      });
+    }
+    shoeVisEl.addEventListener('dragover', (e)=>{ e.preventDefault(); });
+    shoeVisEl.addEventListener('drop', (e)=>{
+      e.preventDefault();
+      const f = e.dataTransfer?.files?.[0];
+      if(f && f.type.startsWith('image/')) loadShoeImage(f);
+    });
+
     // 遊戲主循環
     function loop(t){
       const dt = Math.min(0.05, (t - lastT)/1000); // 秒
@@ -292,21 +365,42 @@
       timeLeft = Math.max(0, timeLeft - dt);
       timerEl.textContent = timeLeft.toFixed(1) + 's';
 
-      // 覆蓋率變化
+      // 未噴時：覆蓋緩慢消退（整層降低 alpha）
+      if(!spraying && PIXEL_DECAY_PER_SEC > 0){
+        const fade = Math.min(0.25, PIXEL_DECAY_PER_SEC * dt); // 單幀上限
+        if(fade > 0){
+          covCtx.globalCompositeOperation = 'destination-out';
+          covCtx.fillStyle = `rgba(0,0,0,${fade})`;
+          covCtx.fillRect(0,0,covCanvas.width,covCanvas.height);
+          covCtx.globalCompositeOperation = 'source-over';
+          coverageDirty = true;
+        }
+      }
+
+      // 噴灑
       if(spraying){
-        coverage = Math.min(TARGET_COVERAGE, coverage + SPRAY_SPEED*dt);
         drawSpray();
-        paintCoverage();
-      } else if (DECAY_WHEN_OFF > 0) {
-        coverage = Math.max(0, coverage - DECAY_WHEN_OFF*dt);
+        // 套用遮罩：只保留鞋子有效畫素
+        covCtx.globalCompositeOperation = 'destination-in';
+        covCtx.drawImage(maskCanvas, 0, 0);
+        covCtx.globalCompositeOperation = 'source-over';
+        coverageDirty = true;
+      }
+
+      // 覆蓋率統計（每 0.2 秒）
+      coverageCheckAcc += dt;
+      if(coverageDirty && coverageCheckAcc >= 0.2){
+        coverageCheckAcc = 0;
+        coveragePct = computeCoveragePercent();
+        coverageDirty = false;
       }
 
       // 更新 HUD
-      coverBarEl.style.width = (coverage|0) + '%';
-      coverPctEl.textContent = (coverage|0) + '%';
+      coverBarEl.style.width = Math.min(100, coveragePct|0) + '%';
+      coverPctEl.textContent = (coveragePct|0) + '%';
 
       // 成功 / 失敗檢查
-      if(coverage >= TARGET_COVERAGE){
+      if(coveragePct >= TARGET_COVERAGE){
         showResult(true);
         return; // 停止迴圈
       }
@@ -322,15 +416,15 @@
     function drawSpray(){
       const bb = canEl.getBoundingClientRect();
       const stageBB = stageEl.getBoundingClientRect();
-      const localX = (bb.left - stageBB.left) + bb.width/2; // 取噴頭中間
+      const localX = (bb.left - stageBB.left) + bb.width/2; // 噴頭中間
       const localY = (bb.top - stageBB.top) - 4;            // 噴頭上方一點
 
       // 在鞋子覆蓋畫布的相對座標
       const shoe = shoeHitEl.getBoundingClientRect();
       const px = localX - shoe.left; const py = localY - shoe.top + 40;
 
-      // 噴到覆蓋層（加一團『霧』）
-      const r = 30 + Math.random()*28;
+      // 霧半徑更小 → 更難
+      const r = SPRAY_MIN_R + Math.random()*(SPRAY_MAX_R - SPRAY_MIN_R);
       const g = covCtx.createRadialGradient(px,py,2, px,py,r);
       g.addColorStop(0, 'rgba(56,189,248,0.30)');
       g.addColorStop(1, 'rgba(56,189,248,0.0)');
@@ -338,17 +432,31 @@
 
       // 噴嘴自身的霧
       sprayCtx.clearRect(0,0,sprayCanvas.width,sprayCanvas.height);
-      const s = sprayCtx.createRadialGradient(sprayCanvas.width/2, 10, 1, sprayCanvas.width/2, 10, 60);
+      const s = sprayCtx.createRadialGradient(sprayCanvas.width/2, 10, 1, sprayCanvas.width/2, 10, 48);
       s.addColorStop(0, 'rgba(226,232,240,0.35)');
       s.addColorStop(1, 'rgba(226,232,240,0)');
       sprayCtx.fillStyle = s;
       sprayCtx.beginPath();
-      sprayCtx.arc(sprayCanvas.width/2, 10, 60, 0, Math.PI*2);
+      sprayCtx.arc(sprayCanvas.width/2, 10, 48, 0, Math.PI*2);
       sprayCtx.fill();
     }
 
-    function paintCoverage(){
-      // 可進一步計算實際像素覆蓋，但此處用 HUD 覆蓋率表示即可
+    // 計算覆蓋率（被噴層的 alpha>30 / 遮罩 alpha>10）
+    function computeCoveragePercent(){
+      const cw = covCanvas.width, ch = covCanvas.height;
+      if(cw*ch === 0) return 0;
+      const cov = covCtx.getImageData(0,0,cw,ch).data;
+      const msk = maskCtx.getImageData(0,0,cw,ch).data;
+      let covered = 0, total = 0;
+      for(let i=0;i<cov.length;i+=4){
+        const ma = msk[i+3];
+        if(ma>10){
+          total++;
+          if(cov[i+3] > 30) covered++;
+        }
+      }
+      if(total === 0) return 0; // 尚未建立遮罩 → 回 0%
+      return covered/total*100;
     }
 
     function couponCode(prefix){
@@ -360,11 +468,8 @@
       cancelAnimationFrame(rafId);
       modalEl.classList.add('active');
       const cfg = success ? COUPON_SUCCESS : COUPON_FAIL;
-      resultTitleEl.innerHTML = success
-        ? '🎉 成功防水'
-        : '🧦 失敗了';
+      resultTitleEl.innerHTML = success ? '🎉 成功防水' : '🧦 失敗了';
 
-      // 內文
       const code = couponCode(cfg.codePrefix);
       resultBodyEl.innerHTML = ''+
         `<div class="center"><div class="big-icon">${success?'✅':'💧'}</div></div>`+
@@ -383,15 +488,19 @@
         alert('已複製折扣碼：' + code);
       };
       document.getElementById('shopBtn').onclick = ()=>{
-        // TODO: 改為實際商品頁
-        window.open('https://www.abc-mart.com.tw/', '_blank');
+        // TODO: 依成功或失敗導向不同商品頁
+        const url = success
+          ? 'https://www.abc-mart.com.tw/' // 防水噴霧連結
+          : 'https://www.abc-mart.com.tw/'; // 襪子連結
+        window.open(url, '_blank');
       };
       document.getElementById('againBtn').onclick = resetGame;
     }
 
     function resetGame(){
       modalEl.classList.remove('active');
-      coverage = 0; timeLeft = GAME_SECONDS;
+      timeLeft = GAME_SECONDS;
+      coveragePct = 0; coverageDirty = true; coverageCheckAcc = 0;
       coverBarEl.style.width = '0%'; coverPctEl.textContent = '0%';
       covCtx.clearRect(0,0,covCanvas.width,covCanvas.height);
       sprayCtx.clearRect(0,0,sprayCanvas.width,sprayCanvas.height);
