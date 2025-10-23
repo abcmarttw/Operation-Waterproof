@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>防水大作戰</title>
+  <style>
+    :root{
+      --bg:#0f172a; /* slate-900 */
+      --panel:#111827ee; /* gray-900 */
+      --accent:#22d3ee; /* cyan-400 */
+      --accent-2:#38bdf8; /* sky-400 */
+      --good:#10b981; /* emerald-500 */
+      --bad:#ef4444; /* red-500 */
+      --text:#e5e7eb; /* gray-200 */
+      --muted:#94a3b8; /* slate-400 */
+      --brand:#ff0000; /* ABC-MART red, 可依需求替換 */
+    }
+    *{box-sizing:border-box;}
+    html,body{height:100%;}
+    body{
+      margin:0; background:linear-gradient(180deg,#0b1024,#0e1636 40%,#101935);
+      color:var(--text); font-family:system-ui,-apple-system,Segoe UI,Roboto,Noto Sans,Helvetica,Arial,"Apple Color Emoji","Segoe UI Emoji";
+      user-select:none; touch-action:none;
+    }
+    .wrap{min-height:100%; display:flex; align-items:center; justify-content:center; padding:16px;}
+    .game{
+      width:min(920px, 100%); background:linear-gradient(180deg,#101826,#0c1422); border:1px solid #1f2937; border-radius:20px; position:relative; box-shadow:0 10px 40px rgba(0,0,0,.45);
+      overflow:hidden;
+    }
+    .hud{display:flex; gap:12px; align-items:center; justify-content:space-between; padding:14px 18px; border-bottom:1px solid #1f2937; background:#0b1220aa; backdrop-filter: blur(6px);}    
+    .brand{display:flex; align-items:center; gap:10px;}
+    .brand .logo{width:28px; height:28px; border-radius:6px; background:var(--brand); position:relative; box-shadow:0 2px 10px #0005 inset;}
+    .brand b{letter-spacing:.05em}
+    .hud .pill{display:flex; align-items:center; gap:10px; background:#0b1220; border:1px solid #1f2937; padding:8px 12px; border-radius:999px;}
+    .hud .pill .bar{width:180px; height:8px; background:#0b1220; border:1px solid #1f2937; border-radius:999px; overflow:hidden}
+    .hud .pill .bar > span{display:block; height:100%; width:0%; background:linear-gradient(90deg, var(--accent), var(--accent-2)); transition:width .12s linear}
+    .hud .timer{font-variant-numeric:tabular-nums; font-weight:700}
+
+    .stage{position:relative; height:min(62vh, 520px); min-height:440px;}
+    .floor{position:absolute; inset:auto 0 0 0; height:40%; background:
+      radial-gradient(120% 70% at 50% -10%, #0f1a2d00 0 55%, #0a1626 56%, #0a142333 64%, #0a142360 100%),
+      linear-gradient(180deg,#0b1424 0,#0b1424 60%, #09101d 100%);
+      border-top:1px solid #162033;
+    }
+    .shoe-area{position:absolute; left:50%; top:52%; transform:translate(-50%,-50%); width:min(540px, 92%); aspect-ratio:3/1.5; display:grid; place-items:center;}
+    .shoe-hit{position:absolute; inset:0; border-radius:18px; border:2px dashed #1f2c44; background:#0d1b2e66;}
+
+    /* 簡易鞋子 SVG 視覺 */
+    .shoe-vis{width:90%; max-width:520px;}
+    .shoe-vis svg{width:100%; height:auto; filter: drop-shadow(0 10px 20px rgba(0,0,0,.45));}
+
+    /* 噴灑覆蓋可視化 */
+    .coverage{
+      position:absolute; inset:0; pointer-events:none;
+      mask:linear-gradient(#000, #000); /* 讓內部 alpha 生效 */
+    }
+    .coverage canvas{position:absolute; inset:0;}
+
+    /* 噴霧罐（可拖曳） */
+    .can{position:absolute; left:12%; top:54%; transform:translate(-50%,-50%); width:90px; height:180px; border-radius:16px; background:
+      linear-gradient(180deg,#1f2937,#0f172a); border:1px solid #273244; box-shadow:0 10px 30px rgba(0,0,0,.5);
+      cursor:grab; touch-action:none;
+    }
+    .can:active{cursor:grabbing}
+    .nozzle{position:absolute; top:-18px; left:50%; transform:translateX(-50%); width:38px; height:28px; background:linear-gradient(180deg,#e5e7eb,#cbd5e1); border:1px solid #94a3b8; border-radius:6px;}
+    .cap-dot{position:absolute; width:8px; height:8px; border-radius:50%; background:#1f2937; left:50%; top:50%; transform:translate(-50%,-50%)}
+    .label{position:absolute; inset:46px 10px 10px; border-radius:10px; background:#111827; border:1px solid #233145; display:grid; place-items:center; text-align:center; padding:10px}
+    .label b{font-size:14px; letter-spacing:.08em;}
+    .label small{color:var(--muted)}
+
+    /* 噴霧效果 */
+    .spray{position:absolute; width:1px; height:1px; pointer-events:none;}
+
+    /* CTA / 提示 */
+    .hint{position:absolute; left:16px; bottom:16px; font-size:14px; color:var(--muted)}
+
+    /* 結果視窗 */
+    .modal{position:absolute; inset:0; background:#000a; display:none; align-items:center; justify-content:center; padding:20px}
+    .modal.active{display:flex}
+    .card{width:min(560px,100%); background:#0b1220; border:1px solid #223047; border-radius:16px; overflow:hidden; box-shadow:0 20px 60px rgba(0,0,0,.6)}
+    .card header{padding:16px 18px; background:#0e1830; border-bottom:1px solid #1f2b43;}
+    .card header h3{margin:0; font-size:20px}
+    .card .body{padding:18px; display:grid; gap:10px}
+    .coupon{display:flex; align-items:center; justify-content:space-between; background:linear-gradient(90deg,#0e1830,#0d1528); border:1px dashed #2a3a59; border-radius:12px; padding:12px 14px}
+    .coupon b{font-size:18px}
+    .row{display:flex; gap:10px; flex-wrap:wrap}
+    .btn{appearance:none; border:none; background:#111b33; border:1px solid #24314b; color:#e5e7eb; padding:10px 14px; border-radius:10px; cursor:pointer; font-weight:700}
+    .btn.primary{background:linear-gradient(180deg,var(--accent-2),var(--accent)); color:#0b1220}
+    .btn.good{background:linear-gradient(180deg,#34d399,#10b981); color:#062114}
+    .btn.bad{background:linear-gradient(180deg,#f87171,#ef4444)}
+    .center{display:grid; place-items:center}
+
+    /* 成功/失敗大圖示 */
+    .big-icon{font-size:72px; line-height:1;}
+
+    /* RWD */
+    @media (max-width: 640px){
+      .hud{gap:8px;}
+      .hud .pill .bar{width:120px}
+      .can{width:78px; height:160px}
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="game" id="game">
+      <div class="hud">
+        <div class="brand"><span class="logo"></span><b>防水大作戰</b></div>
+        <div class="pill" aria-label="倒數計時">
+          <span>時間</span>
+          <span class="timer" id="timer">15.0s</span>
+        </div>
+        <div class="pill" aria-label="覆蓋率">
+          <span>覆蓋</span>
+          <div class="bar"><span id="coverBar"></span></div>
+          <span id="coverPct">0%</span>
+        </div>
+      </div>
+
+      <div class="stage" id="stage">
+        <div class="shoe-area" id="shoeArea" aria-label="鞋子區域">
+          <div class="shoe-hit" id="shoeHit"></div>
+          <div class="coverage"><canvas id="cov"></canvas></div>
+          <div class="shoe-vis" aria-hidden="true">
+            <!-- 簡化的鞋子 SVG：可換成實際商品圖 -->
+            <svg viewBox="0 0 800 360" xmlns="http://www.w3.org/2000/svg">
+              <defs>
+                <linearGradient id="shoeGrad" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0" stop-color="#1e293b"/>
+                  <stop offset="1" stop-color="#0b1220"/>
+                </linearGradient>
+              </defs>
+              <!-- 地面影子 -->
+              <ellipse cx="400" cy="320" rx="260" ry="28" fill="#0008"/>
+              <!-- 鞋身 -->
+              <path d="M80,180 C160,110 340,110 520,150 C560,160 620,180 700,210 L720,260 C620,280 520,300 440,300 L200,300 C160,300 120,290 100,260 L80,220 Z" fill="url(#shoeGrad)" stroke="#334155" stroke-width="4"/>
+              <!-- 鞋帶 -->
+              <g stroke="#cbd5e1" stroke-width="6" stroke-linecap="round">
+                <line x1="240" y1="180" x2="280" y2="200"/>
+                <line x1="280" y1="175" x2="320" y2="195"/>
+                <line x1="320" y1="172" x2="360" y2="192"/>
+                <line x1="360" y1="170" x2="400" y2="190"/>
+              </g>
+              <!-- 邊條 -->
+              <path d="M110,230 C200,260 420,270 690,245" fill="none" stroke="#475569" stroke-width="6"/>
+              <!-- LOGO 區 -->
+              <rect x="600" y="205" width="70" height="38" rx="6" fill="#111827" stroke="#334155"/>
+            </svg>
+          </div>
+        </div>
+
+        <div class="floor"></div>
+
+        <!-- 可拖曳：防水噴霧罐 -->
+        <div class="can" id="can" role="button" aria-label="防水噴霧罐" tabindex="0">
+          <div class="nozzle"><span class="cap-dot"></span></div>
+          <div class="label">
+            <div>
+              <small>WATERPROOF</small>
+              <b>防水噴霧</b>
+            </div>
+          </div>
+          <!-- 噴霧視覺 -->
+          <canvas class="spray" id="spray"></canvas>
+        </div>
+
+        <div class="hint">拖曳噴霧罐到鞋子上方，<b>按住滑鼠 / 手指</b>開始噴灑。於 <b>15 秒內</b>將覆蓋率灌滿即可成功！</div>
+      </div>
+
+      <!-- 結果彈窗 -->
+      <div class="modal" id="modal">
+        <div class="card">
+          <header><h3 id="resultTitle">結果</h3></header>
+          <div class="body" id="resultBody">
+            <!-- 動態填入 -->
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // —— 基本參數（可依需求調整） ——
+    const GAME_SECONDS = 15;           // 倒數秒數
+    const TARGET_COVERAGE = 100;       // 成功需要的覆蓋率（%）
+    const SPRAY_SPEED = 32;            // 噴灑加速度（% / 秒）
+    const DECAY_WHEN_OFF = 0;          // 不噴時是否衰減（% / 秒）
+
+    // 優惠券配置（可自訂文案與折扣碼）
+    const COUPON_SUCCESS = {
+      title: "成功！清爽防護完成",
+      subtitle: "恭喜你成功讓雙腳保持清爽～",
+      label: "防水噴霧 購買優惠券",
+      codePrefix: "SPRAY-",
+    };
+    const COUPON_FAIL = {
+      title: "可惜！襪子濕了",
+      subtitle: "時間到，沒能完全覆蓋。挑出一支濕掉的襪子……",
+      label: "襪子 購買折扣券",
+      codePrefix: "SOCKS-",
+    };
+
+    const gameEl = document.getElementById('game');
+    const stageEl = document.getElementById('stage');
+    const canEl = document.getElementById('can');
+    const shoeHitEl = document.getElementById('shoeHit');
+    const timerEl = document.getElementById('timer');
+    const coverBarEl = document.getElementById('coverBar');
+    const coverPctEl = document.getElementById('coverPct');
+    const modalEl = document.getElementById('modal');
+    const resultTitleEl = document.getElementById('resultTitle');
+    const resultBodyEl = document.getElementById('resultBody');
+
+    // 覆蓋畫布（在鞋子區域上）
+    const covCanvas = document.getElementById('cov');
+    const covCtx = covCanvas.getContext('2d');
+
+    // 噴霧畫布（附著在噴霧罐上，作粒子）
+    const sprayCanvas = document.getElementById('spray');
+    const sprayCtx = sprayCanvas.getContext('2d');
+
+    let dragging = false;
+    let spraying = false;
+    let coverage = 0; // 0~100
+    let timeLeft = GAME_SECONDS;
+    let lastT = performance.now();
+    let rafId = 0;
+
+    // 尺寸初始化
+    function resizeCanvases(){
+      const hitBB = shoeHitEl.getBoundingClientRect();
+      covCanvas.width = hitBB.width; covCanvas.height = hitBB.height;
+      covCtx.clearRect(0,0,covCanvas.width,covCanvas.height);
+
+      const canBB = canEl.getBoundingClientRect();
+      sprayCanvas.width = Math.max(1, canBB.width*1.4);
+      sprayCanvas.height = Math.max(1, canBB.height*1.4);
+      sprayCtx.clearRect(0,0,sprayCanvas.width,sprayCanvas.height);
+    }
+
+    // 工具：矩形是否重疊
+    function rectsOverlap(a,b){
+      return !(a.right < b.left || a.left > b.right || a.bottom < b.top || a.top > b.bottom);
+    }
+
+    // 拖曳控制（滑鼠 + 觸控）
+    function pointerPos(e){
+      if(e.touches && e.touches[0]) return {x:e.touches[0].clientX, y:e.touches[0].clientY};
+      return {x:e.clientX, y:e.clientY};
+    }
+    function onPointerDown(e){
+      dragging = true; canEl.setPointerCapture?.(e.pointerId);
+      e.preventDefault();
+    }
+    function onPointerUp(e){
+      dragging = false; spraying = false; e.preventDefault();
+    }
+    function onPointerMove(e){
+      if(!dragging) return;
+      const {x,y} = pointerPos(e);
+      const stageBB = stageEl.getBoundingClientRect();
+      const w = canEl.offsetWidth, h = canEl.offsetHeight;
+      const nx = Math.min(stageBB.right - w/2, Math.max(stageBB.left + w/2, x));
+      const ny = Math.min(stageBB.bottom - h/2, Math.max(stageBB.top + h/2, y));
+      canEl.style.left = (nx - stageBB.left) + 'px';
+      canEl.style.top  = (ny - stageBB.top)  + 'px';
+
+      // 若噴霧罐在鞋子上方且持續按壓 → 噴灑
+      const overShoe = rectsOverlap(canEl.getBoundingClientRect(), shoeHitEl.getBoundingClientRect());
+      spraying = overShoe && dragging && (e.buttons === 1 || e.pressure > 0 || e.touches?.length);
+    }
+
+    // 觸控也能觸發噴灑：長按時當作按住
+    canEl.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('mouseup', onPointerUp);
+    window.addEventListener('mousemove', onPointerMove);
+
+    canEl.addEventListener('touchstart', e=>{dragging=true; e.preventDefault();});
+    window.addEventListener('touchend', e=>{dragging=false; spraying=false;});
+    window.addEventListener('touchmove', onPointerMove, {passive:false});
+
+    // 點擊舞台空白處可取消噴灑
+    stageEl.addEventListener('pointerup', ()=>{spraying=false});
+
+    // 遊戲主循環
+    function loop(t){
+      const dt = Math.min(0.05, (t - lastT)/1000); // 秒
+      lastT = t;
+
+      // 倒數
+      timeLeft = Math.max(0, timeLeft - dt);
+      timerEl.textContent = timeLeft.toFixed(1) + 's';
+
+      // 覆蓋率變化
+      if(spraying){
+        coverage = Math.min(TARGET_COVERAGE, coverage + SPRAY_SPEED*dt);
+        drawSpray();
+        paintCoverage();
+      } else if (DECAY_WHEN_OFF > 0) {
+        coverage = Math.max(0, coverage - DECAY_WHEN_OFF*dt);
+      }
+
+      // 更新 HUD
+      coverBarEl.style.width = (coverage|0) + '%';
+      coverPctEl.textContent = (coverage|0) + '%';
+
+      // 成功 / 失敗檢查
+      if(coverage >= TARGET_COVERAGE){
+        showResult(true);
+        return; // 停止迴圈
+      }
+      if(timeLeft <= 0){
+        showResult(false);
+        return;
+      }
+
+      rafId = requestAnimationFrame(loop);
+    }
+
+    // 簡單噴霧粒子效果（附著於噴霧罐）
+    function drawSpray(){
+      const bb = canEl.getBoundingClientRect();
+      const stageBB = stageEl.getBoundingClientRect();
+      const localX = (bb.left - stageBB.left) + bb.width/2; // 取噴頭中間
+      const localY = (bb.top - stageBB.top) - 4;            // 噴頭上方一點
+
+      // 在鞋子覆蓋畫布的相對座標
+      const shoe = shoeHitEl.getBoundingClientRect();
+      const px = localX - shoe.left; const py = localY - shoe.top + 40;
+
+      // 噴到覆蓋層（加一團『霧』）
+      const r = 30 + Math.random()*28;
+      const g = covCtx.createRadialGradient(px,py,2, px,py,r);
+      g.addColorStop(0, 'rgba(56,189,248,0.30)');
+      g.addColorStop(1, 'rgba(56,189,248,0.0)');
+      covCtx.fillStyle = g; covCtx.beginPath(); covCtx.arc(px,py,r,0,Math.PI*2); covCtx.fill();
+
+      // 噴嘴自身的霧
+      sprayCtx.clearRect(0,0,sprayCanvas.width,sprayCanvas.height);
+      const s = sprayCtx.createRadialGradient(sprayCanvas.width/2, 10, 1, sprayCanvas.width/2, 10, 60);
+      s.addColorStop(0, 'rgba(226,232,240,0.35)');
+      s.addColorStop(1, 'rgba(226,232,240,0)');
+      sprayCtx.fillStyle = s;
+      sprayCtx.beginPath();
+      sprayCtx.arc(sprayCanvas.width/2, 10, 60, 0, Math.PI*2);
+      sprayCtx.fill();
+    }
+
+    function paintCoverage(){
+      // 可進一步計算實際像素覆蓋，但此處用 HUD 覆蓋率表示即可
+    }
+
+    function couponCode(prefix){
+      const rand = Math.random().toString(36).slice(2,8).toUpperCase();
+      return prefix + rand;
+    }
+
+    function showResult(success){
+      cancelAnimationFrame(rafId);
+      modalEl.classList.add('active');
+      const cfg = success ? COUPON_SUCCESS : COUPON_FAIL;
+      resultTitleEl.innerHTML = success
+        ? '🎉 成功防水'
+        : '🧦 失敗了';
+
+      // 內文
+      const code = couponCode(cfg.codePrefix);
+      resultBodyEl.innerHTML = ''+
+        `<div class="center"><div class="big-icon">${success?'✅':'💧'}</div></div>`+
+        `<p style="margin:6px 0 2px; color:${success?'#10b981':'#f87171'}; font-weight:700">${cfg.title}</p>`+
+        `<p style="margin:0 0 8px; color:var(--muted)">${cfg.subtitle}</p>`+
+        (success?'':'<p style="margin:.2em 0 .8em">已幫你挑出一支濕掉的襪子（展示用視覺可接圖），別擔心～我們也準備了優惠給你。</p>')+
+        `<div class="coupon"><span>${cfg.label}</span><b>${code}</b></div>`+
+        `<div class="row">`+
+        `  <button class="btn" id="copyBtn">複製折扣碼</button>`+
+        `  <button class="btn primary" id="shopBtn">前往選購</button>`+
+        `  <button class="btn" id="againBtn">再玩一次</button>`+
+        `</div>`;
+
+      document.getElementById('copyBtn').onclick = ()=>{
+        navigator.clipboard?.writeText(code);
+        alert('已複製折扣碼：' + code);
+      };
+      document.getElementById('shopBtn').onclick = ()=>{
+        // TODO: 改為實際商品頁
+        window.open('https://www.abc-mart.com.tw/', '_blank');
+      };
+      document.getElementById('againBtn').onclick = resetGame;
+    }
+
+    function resetGame(){
+      modalEl.classList.remove('active');
+      coverage = 0; timeLeft = GAME_SECONDS;
+      coverBarEl.style.width = '0%'; coverPctEl.textContent = '0%';
+      covCtx.clearRect(0,0,covCanvas.width,covCanvas.height);
+      sprayCtx.clearRect(0,0,sprayCanvas.width,sprayCanvas.height);
+      lastT = performance.now();
+      rafId = requestAnimationFrame(loop);
+    }
+
+    // 初始尺寸 & 監聽
+    resizeCanvases();
+    window.addEventListener('resize', resizeCanvases);
+
+    // 啟動
+    lastT = performance.now();
+    rafId = requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
